@@ -63,7 +63,7 @@
   cmdlets. Nothing in the tenant is changed.
 
 .NOTES
-  Version:  2026.10.31  (date-based: year.month.day of the last change)
+  Version:  2026.12.03  (date-based: year.month.day of the last change)
   Source:   https://github.com/ryanerb4/AuditHat-M365-Audit-Evidence
   See also: https://github.com/ryanerb4/audithat-ad-governance-report (companion report for on-premises AD)
   Author:   Ryan Erb
@@ -127,7 +127,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ReportDate = Get-Date
-$ScriptVersion = '2026.11.04'   # date-based version: year.month.day of the last change
+$ScriptVersion = '2026.12.03'   # date-based version: year.month.day of the last change
 $RepoUrl = 'https://github.com/ryanerb4/AuditHat-M365-Audit-Evidence'
 $AdRepoUrl = 'https://github.com/ryanerb4/audithat-ad-governance-report'   # companion report for on-premises Active Directory
 

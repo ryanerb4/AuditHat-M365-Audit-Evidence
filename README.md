@@ -1,6 +1,6 @@
 # AuditHat M365 Audit Evidence
 
-**Version:** 2026.11.04 (date-based) · **Source:** https://github.com/ryanerb4/AuditHat-M365-Audit-Evidence
+**Version:** 2026.12.03 (date-based) · **Source:** https://github.com/ryanerb4/AuditHat-M365-Audit-Evidence
 
 **Author:** Ryan Erb · **Provided by:** [Audit Hat](https://AuditHat.com)
 

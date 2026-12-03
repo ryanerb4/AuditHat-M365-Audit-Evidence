@@ -4,6 +4,15 @@ All notable changes to the AuditHat M365 Audit Evidence script. Versions are dat
 (`year.month.day` of the last change) and appear in the console banner, the report navigation and
 the report footer.
 
+## 2026.12.03
+
+- The same fixed due dates run through the whole report: the Remediation Plan table shows
+  **Phase and due date** ("Due Feb 2, 2027" or "Overdue by 56 days"), the roadmap lists the due date
+  on each item, an overdue finding moves to **Now: this week**, and a new **Overdue** filter narrows
+  the table. Tickets (View ticket, Copy all, the in-report CSV and the CSV file) gain **Due date**,
+  **Days overdue** and **First reported**. At a Glance and Top priorities show the due date; Rocks
+  take the latest due date of their open findings; the plan by phase counts overdue items.
+
 ## 2026.11.04
 
 - Executive Action Plan looks back as well as forward: **Last 12 months** tiles (findings closed,
@@ -11,12 +20,6 @@ the report footer.
   and one cell per month from the history file. Due dates are fixed from the first report that listed
   a finding (critical 7 days, high 30, medium 90, low 365), so late items show **Overdue by N days**
   instead of moving out each month; goals show "Achieved since" or "slipped back" dates.
-- The same fixed due dates run through the whole report: the Remediation Plan table shows
-  **Phase and due date** ("Due Feb 2, 2027" or "Overdue by 56 days"), the roadmap lists the due date
-  on each item, an overdue finding moves to **Now: this week**, and a new **Overdue** filter narrows
-  the table. Tickets (View ticket, Copy all, the in-report CSV and the CSV file) gain **Due date**,
-  **Days overdue** and **First reported**. At a Glance and Top priorities show the due date; Rocks
-  take the latest due date of their open findings; the plan by phase counts overdue items.
 - Progress while running: `[n/N]` step markers with run time and per-step duration, an overall
   progress bar, and for long downloads records read, how far back in the window, percentage and time
   left (also written to the run log every ten pages). The unified audit log search shows its progress.
