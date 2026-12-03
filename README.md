@@ -69,7 +69,8 @@ finding and headline count that moved, plus two trend charts (Secure Score again
 findings by priority) across all kept runs. The **Executive Action Plan** uses the same file to fix
 each finding's due date from the first report that listed it, so a late item shows as overdue instead
 of moving out again every month, and to show the last 12 months month by month: findings closed,
-goals reached or slipped back, controls in place and Secure Score. Run every month into the same
+goals reached or slipped back, controls in place and Secure Score. The Remediation Plan, roadmap,
+tickets and CSV use the same due dates, and an overdue finding moves to "Now: this week". Run every month into the same
 output folder, without `-NoHistory`; if the history file is lost, the look-back and the due dates
 start again from that run. See `CHANGELOG.md` for the script's own version history.
 
@@ -439,18 +440,20 @@ without that person needing to understand PowerShell or Microsoft Graph.
   is derived from the finding's name, so the same finding has the same reference in every report,
   on every tenant. Put it in the ticket title and the next report tells you whether it is closed.
 - **View ticket.** The button on each row opens a preview of the ticket text: reference, priority,
-  phase, finding, client, report date and section, current state, requested change, suggested owner
+  phase, due date (and days overdue, and when the finding was first reported), finding, client,
+  report date and section, current state, requested change, suggested owner
   and effort, prerequisite, the numbered steps, the "done when" test, standards references, Secure
   Score points, the portal or guidance link, and an acceptance line ("the next AuditHat report lists
   AH-3F2A1C as resolved"). **Copy ticket** in the preview copies it; Esc or Close dismisses it.
 - **Copy all tickets** copies every open finding in that format, separated by rules, for an email
   or a meeting pack.
-- **Download tickets (CSV)** saves the plan as a spreadsheet (Ref, Priority, Finding, Current state,
+- **Download tickets (CSV)** saves the plan as a spreadsheet (Ref, Priority, Phase, Due date, Days overdue,
+  First reported, Finding, Current state,
   Recommended action, Why it matters, Secure Score points, Report section, Link, Client, Report date)
   for bulk import into ServiceNow, ConnectWise, Autotask, Jira, Planner or Excel. The script also
   writes the same file next to the report as `<Client> - Remediation tickets <date>.csv`.
-- **Priority filters and search** above the plan narrow it to Critical, High, Medium or Low, or to
-  a keyword, before copying.
+- **Priority filters and search** above the plan narrow it to Critical, High, Medium or Low, to
+  **Overdue** findings, or to a keyword, before copying.
 - **Closure is measured, not reported.** When the MSP says a ticket is done, run the report again.
   "Progress since last report" in the Executive Summary lists the finding as *Resolved*, or still
   open, and the trend charts move accordingly. Nothing in this cycle gives the script or Audit Hat
@@ -465,7 +468,7 @@ without that person needing to understand PowerShell or Microsoft Graph.
 | 1 | Executive Summary | organization, subscribedSkus, security/secureScores, history file, computed | **Verdict** with trend, compromise-review, scorecard and maturity chips; four tiles; **Headlines**; **Top priorities**; **Scorecard** (goal, actual, on/off track, movement); **Rocks** (90-day objectives with owner, due, status); **Issues list** (decisions, repeat findings, coverage gaps); progress charts with every change folded; plan by phase with target dates; GLBA board-report mapping; governance table. Then the narrative paragraph and KPI tiles (Secure Score vs target, controls met, Critical/High and Medium findings, users without MFA, stale users, Global Administrators, devices, devices not in Intune, stale devices), top five priorities, **Progress since last report** (change log of controls, findings and counts versus the previous run, Secure Score trend chart with target line, open findings by priority chart), privacy statement, tenant details with bulleted licensed capabilities, directory synchronization status (Entra Connect, AD domains, sync server), verified domains table, subscriptions |
 | 2 | Review These Now: Possible Indications of Compromise | auditLogs/directoryAudits (targeted activities), auditLogs/signIns (P1), identityProtection (P2), applications and servicePrincipals, Exchange mailboxes, inbox rules, permissions and transport rules, Search-UnifiedAuditLog (sharing, downloads, mailbox changes), Get-SafeLinksDetailReport | A plain-language **situation table** (Urgent / Review / Clear / Not checked) covering: mail forwarded outside the organization, inbox rules that hide or delete mail, known-abused OAuth apps (PerfectData Software, eM Client, rclone, Supermailer and others) and unverified apps with mail or file access, new apps and credentials, Anyone links and external sharing, unusual download or sync volume, mailbox rule and permission changes in the audit log, malicious link clicks, domain/federation changes, users at risk, legacy sign-ins, password sprays, multi-country sign-ins, MFA denials, role and MFA changes, new accounts and delegates, mailbox auditing. Detail tables behind every row |
 | 3 | Security Controls Summary | computed from everything below | One row per control with a **Result** badge (Pass / Partial: review / Action needed / Not measured), filters by result, (MFA, legacy auth, device access, Intune, TAP, device join, forwarding, consent, **email authentication**, **email protection**, **endpoint protection**, Secure Score, privileged roles): Status, Evidence, link to detail. Only **enabled** CA policies count as enforced |
-| 4 | Remediation Plan | summary results, secureScoreControlProfiles, directoryRoles, subscribedSkus, built-in playbooks | **Roadmap** by phase (this week, 30 days, 90 days, 12 months) then every failed control with a recommended action, **step-by-step instructions, owner, effort, prerequisite and a done-when test**, privileged-access findings (Global Admins without MFA, too many or a single Global Admin), licensing gaps, and every unimplemented Secure Score action with points available. Sorted Critical, High, Medium, Low, then by points. Each finding carries a stable reference (`AH-xxxxxx`), a **Copy ticket** button, priority filters and a **CSV download**; the same CSV is written next to the report |
+| 4 | Remediation Plan | summary results, secureScoreControlProfiles, directoryRoles, subscribedSkus, built-in playbooks | **Roadmap** by phase (this week, 30 days, 90 days, 12 months) with each item's fixed due date (overdue items move to this week and show the days late) then every failed control with a recommended action, **step-by-step instructions, owner, effort, prerequisite and a done-when test**, privileged-access findings (Global Admins without MFA, too many or a single Global Admin), licensing gaps, and every unimplemented Secure Score action with points available. Sorted Critical, High, Medium, Low, then by points. Each finding carries a stable reference (`AH-xxxxxx`), a **Phase and due date** column, a **Copy ticket** button, priority and **Overdue** filters and a **CSV download** (with due date, days overdue and first reported); the same CSV is written next to the report |
 | 5 | Framework Alignment | computed from section 3 plus a built-in mapping table | Every measured control with its status and the expectation it answers in NIST CSF 2.0 / SP 800-63B, the CIS Microsoft 365 Foundations Benchmark (v4.0 numbering), CIS Controls v8 and FFIEC / NCUA (IT Handbook, 2021 Authentication Guidance, CAT / ACET domain codes); a Result column (Pass, Partial: review, Action needed, Not measured) with filters; a plain statement of what the report does not test |
 | 6 | MDM Compliance Policies | deviceCompliancePolicies | Intune compliance policies per platform: Basics / Settings / Actions for noncompliance / Assignments |
 | 7 | Intune Policies | deviceConfigurations, configurationPolicies (settings catalog), intents (endpoint security), enrollment configs, app protection | Every Intune policy and the settings behind it |

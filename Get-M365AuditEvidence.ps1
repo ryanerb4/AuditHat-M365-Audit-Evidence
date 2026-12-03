@@ -3926,24 +3926,77 @@ function Get-PortalLabel {
         default                                            { return 'Open setting' }
     }
 }
+# ---- Fixed due dates: set from the first report that listed each finding, used by the remediation table, roadmap, tickets and the Executive Action Plan
+$apToday = $ReportDate.Date
+$apMilestones = @(
+    @{ Idx = 0; Label = 'Today';            Date = $ReportDate },
+    @{ Idx = 1; Label = 'This week';        Date = $ReportDate.AddDays(7) },
+    @{ Idx = 2; Label = 'Within 30 days';   Date = $ReportDate.AddDays(30) },
+    @{ Idx = 3; Label = 'Within 90 days';   Date = $ReportDate.AddDays(90) },
+    @{ Idx = 4; Label = 'Within 12 months'; Date = $ReportDate.AddDays(365) }
+)
+$apPrioDays = @{ Critical = 7; High = 30; Medium = 90; Low = 365 }
+function Get-ApBucket { param([datetime]$Due) $d = ($Due.Date - $apToday).TotalDays; if ($d -le 7) { return 1 } elseif ($d -le 30) { return 2 } elseif ($d -le 90) { return 3 } else { return 4 } }
+function Get-ApSnapDate { param($Snap)
+    $v = Get-JsonProp $Snap 'Date'; if ($v -is [datetime]) { return $v }
+    try { return [datetime]::ParseExact([string]$v, 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } catch { return $null }
+}
+function Format-ApDate { param($d) if ($null -eq $d) { return '' } return ([datetime]$d).ToString('MMM d, yyyy') }
+# Earlier runs, oldest first; the last history entry is this run.
+$apPast = @(@($history | Select-Object -First ([Math]::Max(0, @($history).Count - 1))) | Where-Object { $null -ne (Get-ApSnapDate $_) -and (Get-ApSnapDate $_) -lt $ReportDate })
+$apPastNames = @($apPast | ForEach-Object { , @(Get-JsonProp $_ 'FindingNames' | ForEach-Object { [string]$_ }) })
+# First report that listed each open finding (in an unbroken run of reports up to now) fixes its due date.
+$apFirstSeen = @{}; $apDueDate = @{}
+foreach ($f in $remediationSorted) {
+    $fn = [string]$f.Finding; if ($apFirstSeen.ContainsKey($fn)) { continue }
+    $first = $ReportDate
+    for ($j = $apPast.Count - 1; $j -ge 0; $j--) { if ($apPastNames[$j] -contains $fn) { $first = Get-ApSnapDate $apPast[$j] } else { break } }
+    $days = $apPrioDays[[string]$f.Priority]; if (-not $days) { $days = 90 }
+    $apFirstSeen[$fn] = $first; $apDueDate[$fn] = $first.Date.AddDays($days)
+}
+function Get-ApFindingBucket { param($f) return (Get-ApBucket $apDueDate[[string]$f.Finding]) }
+function Test-ApOverdue { param($f) return ($f -and $apDueDate.ContainsKey([string]$f.Finding) -and $apDueDate[[string]$f.Finding] -lt $apToday) }
+function Get-ApDueText { param($f, $Bucket)
+    if (-not $f) { if ($null -ne $Bucket) { $m = $apMilestones[[int]$Bucket]; return "$($m.Label) (by $(Format-ApDate $m.Date))" } return 'No date set: agree one at the next IT committee' }
+    $due = $apDueDate[[string]$f.Finding]; $first = $apFirstSeen[[string]$f.Finding]
+    $seen = if ($first.Date -lt $apToday) { "first reported $(Format-ApDate $first)" } else { 'first reported today' }
+    if ($due -lt $apToday) { return "Overdue by $([int]($apToday - $due).TotalDays) days (due $(Format-ApDate $due); $seen)" }
+    return "Due $(Format-ApDate $due) ($seen)"
+}
+# Every finding carries its due date; the phase follows the due date, so an overdue item moves to "Now: this week".
+foreach ($f in $remediationSorted) {
+    $fn = [string]$f.Finding; $due = $apDueDate[$fn]
+    $late = if ($due -lt $apToday) { [int]($apToday - $due).TotalDays } else { 0 }
+    $f | Add-Member -NotePropertyName DueDate -NotePropertyValue $due -Force
+    $f | Add-Member -NotePropertyName FirstSeen -NotePropertyValue $apFirstSeen[$fn] -Force
+    $f | Add-Member -NotePropertyName Overdue -NotePropertyValue $late -Force
+    $f.Phase = $PhaseOrder[(Get-ApBucket $due) - 1]
+}
+function Get-DueHtml { param($f)
+    if (-not $f -or $null -eq $f.DueDate) { return '' }
+    if ($f.Overdue -gt 0) { return "<span class='ap-late'>Overdue by $($f.Overdue) days</span> <span class='muted'>(due $(Format-ApDate $f.DueDate))</span>" }
+    return "<span class='muted'>Due $(Format-ApDate $f.DueDate)</span>"
+}
+function Get-DueShort { param($f) if ($f.Overdue -gt 0) { return "overdue by $($f.Overdue) days" } return "due $(Format-ApDate $f.DueDate)" }
 $roadmapHtml = New-Object System.Text.StringBuilder
 [void]$roadmapHtml.Append("<div class='roadmap'>")
 foreach ($ph in $PhaseOrder) {
     $phaseItems = @($remediationSorted | Where-Object { $_.Phase -eq $ph })
     [void]$roadmapHtml.Append("<div class='phase'><h4>$(HtmlEnc $ph)<span class='n'>$($phaseItems.Count)</span></h4>")
     if ($phaseItems.Count) {
-        [void]$roadmapHtml.Append('<ol>' + ((@($phaseItems | Select-Object -First 12) | ForEach-Object { "<li><a href='#rem-$($_.Ref)'>$(HtmlEnc $_.Finding)</a><span class='muted'> $(HtmlEnc $_.Ref)$(if ($_.Playbook) { " &middot; $(HtmlEnc $_.Playbook.Owner) &middot; $(HtmlEnc $_.Playbook.Effort)" })$(if ($_.Points) { " &middot; $($_.Points) pts" })</span></li>" }) -join '') + '</ol>')
+        [void]$roadmapHtml.Append('<ol>' + ((@($phaseItems | Select-Object -First 12) | ForEach-Object { "<li><a href='#rem-$($_.Ref)'>$(HtmlEnc $_.Finding)</a><span class='muted'> $(HtmlEnc $_.Ref)$(if ($_.Playbook) { " &middot; $(HtmlEnc $_.Playbook.Owner) &middot; $(HtmlEnc $_.Playbook.Effort)" })$(if ($_.Points) { " &middot; $($_.Points) pts" }) &middot; $(if ($_.Overdue -gt 0) { "<b class='ap-late'>$(Get-DueShort $_)</b>" } else { Get-DueShort $_ })</span></li>" }) -join '') + '</ol>')
         if ($phaseItems.Count -gt 12) { [void]$roadmapHtml.Append("<p class='muted'>and $($phaseItems.Count - 12) more in the table below.</p>") }
     } else { [void]$roadmapHtml.Append("<p class='empty'>Nothing scheduled.</p>") }
     [void]$roadmapHtml.Append('</div>')
 }
 [void]$roadmapHtml.Append('</div>')
 $remHtml = New-Object System.Text.StringBuilder
-[void]$remHtml.Append("<table class='grid' id='remTable'><thead><tr><th style='width:2%'>#</th><th style='width:5%'>Ref</th><th style='width:5%'>Priority</th><th style='width:7%'>Phase</th><th style='width:13%'>Finding</th><th style='width:14%'>Current state</th><th>What to do, step by step</th><th style='width:11%'>Owner and effort</th><th style='width:4%'>Points</th><th style='width:7%'>Standards</th><th style='width:7%'>Where</th><th style='width:6%'>Ticket</th></tr></thead><tbody>")
+[void]$remHtml.Append("<table class='grid' id='remTable'><thead><tr><th style='width:2%'>#</th><th style='width:5%'>Ref</th><th style='width:5%'>Priority</th><th style='width:9%'>Phase and due date</th><th style='width:13%'>Finding</th><th style='width:14%'>Current state</th><th>What to do, step by step</th><th style='width:11%'>Owner and effort</th><th style='width:4%'>Points</th><th style='width:7%'>Standards</th><th style='width:7%'>Where</th><th style='width:6%'>Ticket</th></tr></thead><tbody>")
 $remIdx = 0
 foreach ($item in $remediationSorted) {
     $remIdx++
     $cls = switch ($item.Priority) { 'Critical' { 'warn' } 'High' { 'warn' } 'Medium' { 'mid' } default { '' } }
+    $tags = $item.Priority.ToLower(); if ($item.Overdue -gt 0) { $tags += ' overdue' }
     $detail = if ($item.Url) { "<a href='$(HtmlEnc $item.Url)' target='_blank' rel='noopener'>$(Get-PortalLabel $item.Url)</a>" } elseif ($SectionAnchors[$item.Section]) { "<a href='#$($SectionAnchors[$item.Section])'>$(HtmlEnc $item.Section)</a>" } else { HtmlEnc $item.Section }
     if ($item.Url -and $SectionAnchors[$item.Section] -and $item.Section -ne 'Secure Score') { $detail += "<br><a href='#$($SectionAnchors[$item.Section])'>Evidence: $(HtmlEnc $item.Section)</a>" }
     $pb = $item.Playbook
@@ -3951,7 +4004,7 @@ foreach ($item in $remediationSorted) {
     if ($pb) { $how += "<details class='steps'><summary>Step by step ($(@($pb.Steps).Count) steps)</summary><ol>" + ((@($pb.Steps) | ForEach-Object { "<li>$(HtmlEnc $_)</li>" }) -join '') + "</ol><p><b>Prerequisite:</b> $(HtmlEnc $pb.Prereq)<br><b>Done when:</b> $(HtmlEnc $pb.Verify)</p></details>" }
     $ownerCell = if ($pb) { "$(HtmlEnc $pb.Owner)<br><span class='muted'>$(HtmlEnc $pb.Effort)</span>$(if ($item.Impact) { "<br><span class='muted'>$(HtmlEnc $item.Impact)</span>" })" } else { HtmlEnc $item.Impact }
     $fwCell = if ($item.Frameworks) { "<details class='steps'><summary>Show</summary><p>$((HtmlEnc $item.Frameworks) -replace ' \| ', '<br>')</p></details>" } else { '' }
-    [void]$remHtml.Append("<tr id='rem-$($item.Ref)' data-tags='$($item.Priority.ToLower())'><td>$remIdx</td><td class='ref'>$(HtmlEnc $item.Ref)</td><td class='$cls'>$(HtmlEnc $item.Priority)</td><td>$(HtmlEnc $item.Phase)</td><td><b>$(HtmlEnc $item.Finding)</b></td><td>$(HtmlEnc $item.State)</td><td>$how</td><td>$ownerCell</td><td>$(if ($null -ne $item.Points) { HtmlEnc $item.Points })</td><td>$fwCell</td><td>$detail</td><td><button type='button' class='tk' data-i='$($remIdx - 1)' title='Preview the ticket text for this finding, then copy it'>View ticket</button></td></tr>")
+    [void]$remHtml.Append("<tr id='rem-$($item.Ref)' data-tags='$tags'><td>$remIdx</td><td class='ref'>$(HtmlEnc $item.Ref)</td><td class='$cls'>$(HtmlEnc $item.Priority)</td><td>$(HtmlEnc $item.Phase)<br>$(Get-DueHtml $item)</td><td><b>$(HtmlEnc $item.Finding)</b></td><td>$(HtmlEnc $item.State)</td><td>$how</td><td>$ownerCell</td><td>$(if ($null -ne $item.Points) { HtmlEnc $item.Points })</td><td>$fwCell</td><td>$detail</td><td><button type='button' class='tk' data-i='$($remIdx - 1)' title='Preview the ticket text for this finding, then copy it'>View ticket</button></td></tr>")
 }
 [void]$remHtml.Append('</tbody></table>')
 if ($remIdx -eq 0) { $remHtml = New-Object System.Text.StringBuilder; [void]$remHtml.Append("<p class='empty'>No findings. Every measured control passed and every Secure Score action is implemented.</p>") }
@@ -3966,7 +4019,9 @@ $ticketRows = @($remediationSorted | ForEach-Object {
         'Ref' = $_.Ref; 'Priority' = $_.Priority; 'Finding' = $_.Finding; 'Current state' = $_.State; 'Recommended action' = $_.Action
         'Why it matters' = $_.Impact; 'Secure Score points' = $(if ($null -ne $_.Points) { [string]$_.Points } else { '' })
         'Report section' = $_.Section; 'Link' = $(if ($_.Url) { [string]$_.Url } else { '' })
-        'Phase' = $_.Phase; 'Owner' = $(if ($_.Playbook) { [string]$_.Playbook.Owner } else { '' }); 'Effort' = $(if ($_.Playbook) { [string]$_.Playbook.Effort } else { '' })
+        'Phase' = $_.Phase; 'Due date' = $(if ($_.DueDate) { $_.DueDate.ToString('yyyy-MM-dd') } else { '' })
+        'Days overdue' = $(if ($_.Overdue -gt 0) { [string]$_.Overdue } else { '' }); 'First reported' = $(if ($_.FirstSeen) { $_.FirstSeen.ToString('yyyy-MM-dd') } else { '' })
+        'Owner' = $(if ($_.Playbook) { [string]$_.Playbook.Owner } else { '' }); 'Effort' = $(if ($_.Playbook) { [string]$_.Playbook.Effort } else { '' })
         'Prerequisite' = $(if ($_.Playbook) { [string]$_.Playbook.Prereq } else { '' })
         'Steps' = $(if ($_.Playbook) { $i = 0; (@($_.Playbook.Steps) | ForEach-Object { $i++; "$i. $_" }) -join "`n" } else { '' })
         'Done when' = $(if ($_.Playbook) { [string]$_.Playbook.Verify } else { '' }); 'Standards' = $_.Frameworks
@@ -3975,8 +4030,8 @@ $ticketRows = @($remediationSorted | ForEach-Object {
 $ticketJson = if ($ticketRows.Count) { (ConvertTo-Json -InputObject $ticketRows -Compress -Depth 3) -replace '</', '<\/' } else { '[]' }
 $ticketMeta = ConvertTo-Json -InputObject ([pscustomobject]@{ Client = $ClientLabel; Date = $ReportDate.ToString('yyyy-MM-dd'); Version = $ScriptVersion; File = $ticketCsvName }) -Compress
 $ticketBar = if ($remIdx) {
-    "<div class='filters' data-table='remTable'><button class='on' data-tag='all'>All</button><button data-tag='critical'>Critical</button><button data-tag='high'>High</button><button data-tag='medium'>Medium</button><button data-tag='low'>Low</button><input type='search' placeholder='Search findings'><span class='n'></span></div>" +
-    "<div class='ticketbar'><button type='button' id='tkCsv'>Download tickets (CSV)</button><button type='button' id='tkAll'>Copy all tickets</button><span class='hint'>Each finding has a stable reference (AH-xxxxxx) that stays the same from report to report. Use <b>View ticket</b> on a row to preview the ticket text (steps, owner, standards) and copy it, <b>Copy all tickets</b>, or the CSV to hand findings to your IT provider or MSP as work items; the next report's <a href='#progress'>Progress since last report</a> shows which were resolved. The same CSV is saved next to this report: <a href='$(HtmlEnc ([uri]::EscapeDataString($ticketCsvName)))'>$(HtmlEnc $ticketCsvName)</a>.</span></div>" +
+    "<div class='filters' data-table='remTable'><button class='on' data-tag='all'>All</button><button data-tag='critical'>Critical</button><button data-tag='high'>High</button><button data-tag='medium'>Medium</button><button data-tag='low'>Low</button><button data-tag='overdue'>Overdue</button><input type='search' placeholder='Search findings'><span class='n'></span></div>" +
+    "<div class='ticketbar'><button type='button' id='tkCsv'>Download tickets (CSV)</button><button type='button' id='tkAll'>Copy all tickets</button><span class='hint'>Each finding has a stable reference (AH-xxxxxx) that stays the same from report to report. Each finding's due date is set by the first report that listed it (critical 7 days, high 30, medium 90, low 365) and does not move from month to month; an overdue finding moves to <b>Now: this week</b> and shows how many days it is late. Use <b>View ticket</b> on a row to preview the ticket text (steps, owner, standards) and copy it, <b>Copy all tickets</b>, or the CSV to hand findings to your IT provider or MSP as work items; the next report's <a href='#progress'>Progress since last report</a> shows which were resolved. The same CSV is saved next to this report: <a href='$(HtmlEnc ([uri]::EscapeDataString($ticketCsvName)))'>$(HtmlEnc $ticketCsvName)</a>.</span></div>" +
     "<div id='tkModal' class='modal' hidden><div class='modal-box' role='dialog' aria-modal='true' aria-labelledby='tkTitle'><div class='modal-head'><b id='tkTitle'>Ticket</b><button type='button' id='tkClose'>Close</button></div><pre id='tkText'></pre><div class='modal-actions'><button type='button' id='tkCopy'>Copy ticket</button><span class='hint'>Paste into your ticketing system or an email to your IT provider or MSP. Esc closes.</span></div></div></div>"
 } else { '' }
 $summaryTable = New-Object System.Text.StringBuilder
@@ -4271,7 +4326,9 @@ foreach ($rt in $RockThemes) {
     $owners = @($open | ForEach-Object { if ($_.Playbook) { ([string]$_.Playbook.Owner -split ';')[0] } else { 'IT provider / MSP' } } | Group-Object | Sort-Object Count -Descending | Select-Object -First 1 | ForEach-Object { $_.Name })
     $urgentIn = @($open | Where-Object { $_.Priority -in @('Critical', 'High') }).Count
     $status = if ($open.Count -eq 0) { 'Done' } elseif (-not $previous) { 'Not started' } elseif ($open.Count -lt $prevOpen) { 'On track' } elseif ($open.Count -gt $prevOpen) { 'Off track' } else { 'Not started' }
-    $due = if ($open.Count -eq 0) { 'Complete' } elseif ($urgentIn) { $ReportDate.AddDays(30).ToString('MMMM d, yyyy') } elseif (@($open | Where-Object { $_.Priority -eq 'Medium' }).Count) { $ReportDate.AddDays(90).ToString('MMMM d, yyyy') } else { $ReportDate.AddDays(365).ToString('MMMM d, yyyy') }
+    # Due: the latest fixed due date of its open findings (the rock is done when all are); overdue if any is already late.
+    $lateIn = @($open | Where-Object { $_.Overdue -gt 0 }).Count
+    $due = if ($open.Count -eq 0) { 'Complete' } else { "$(([datetime](@($open | ForEach-Object { $_.DueDate }) | Sort-Object | Select-Object -Last 1)).ToString('MMMM d, yyyy'))$(if ($lateIn) { " ($lateIn overdue)" })" }
     $openHtml = if ($open.Count) { "<b>$($open.Count)</b>$(if ($urgentIn) { " <span class='muted'>($urgentIn Critical/High)</span>" })<ul class='perms'>" + ((@($open | Select-Object -First 8) | ForEach-Object { "<li><span class='muted'>$(HtmlEnc $_.Priority):</span> $(Get-FindingLinkHtml $_)</li>" }) -join '') + "</ul>$(if ($open.Count -gt 8) { "<a href='#remediation' class='muted'>and $($open.Count - 8) more in the plan</a>" })" } else { "<span class='muted'>0 (complete)</span>" }
     $rockRows += [ordered]@{ 'Rock (90-day objective)' = $rt.Rock; 'Outcome' = $rt.Objective; 'Owner' = $(if ($owners) { $owners[0] } else { '' }); 'Open items' = "$($open.Count)$(if ($urgentIn) { " ($urgentIn Critical/High)" })"; 'Due' = $due; 'Status' = $status; '_tags' = $status.ToLower().Replace(' ', ''); '_html' = @{ 'Open items' = $openHtml } }
 }
@@ -4295,7 +4352,7 @@ if ($script:HasEntraP1 -eq $false) { $issueRows += [ordered]@{ 'Issue' = 'Entra 
 $issueRows = @($issueRows)
 # Plan by phase and the GLBA board-report mapping
 $PhaseDays = @{ 'Now: this week' = 7; 'Next 30 days' = 30; 'Next 90 days' = 90; 'Next 12 months and ongoing' = 365 }
-$planRows = @($PhaseOrder | ForEach-Object { $ph = $_; $items = @($remediationSorted | Where-Object { $_.Phase -eq $ph }); [ordered]@{ 'Phase' = $ph; 'Open items' = $items.Count; 'Target date' = $ReportDate.AddDays($PhaseDays[$ph]).ToString('MMMM d, yyyy'); 'Owners' = (Join-List (@($items | ForEach-Object { if ($_.Playbook) { ([string]$_.Playbook.Owner -split ';')[0] } else { 'IT provider / MSP' } }) | Select-Object -Unique -First 3) '; '); 'Closed when' = 'the next monthly report lists the item as resolved' } })
+$planRows = @($PhaseOrder | ForEach-Object { $ph = $_; $items = @($remediationSorted | Where-Object { $_.Phase -eq $ph }); [ordered]@{ 'Phase' = $ph; 'Open items' = $items.Count; 'Overdue' = @($items | Where-Object { $_.Overdue -gt 0 }).Count; 'Target date' = $ReportDate.AddDays($PhaseDays[$ph]).ToString('MMMM d, yyyy'); 'Owners' = (Join-List (@($items | ForEach-Object { if ($_.Playbook) { ([string]$_.Playbook.Owner -split ';')[0] } else { 'IT provider / MSP' } }) | Select-Object -Unique -First 3) '; '); 'Closed when' = 'the next monthly report lists the item as resolved' } })
 $glbaRows = @(
     [ordered]@{ 'Board report element (GLBA Interagency Guidelines)' = 'Overall status of the information security program and compliance'; 'Where it is in this report' = "This page: the verdict, scorecard, rocks and trend (Microsoft 365 scope)" },
     [ordered]@{ 'Board report element (GLBA Interagency Guidelines)' = 'Risk assessment'; 'Where it is in this report' = 'Section 2 (possible indications of compromise), section 3 (control gaps) and section 19 (who can reach what)' },
@@ -4460,7 +4517,7 @@ foreach ($a in $glAreaList) {
         $chHtml = if (-not $previous) { '<td>First report</td>' }
                   elseif ($ch) { "<td class='$(switch ([string]$ch['Direction']) { 'Improved' { 'good' } 'Regressed' { 'warn' } default { 'mid' } })'>$(HtmlEnc $ch['Direction'])<div class='gl-ev'>was: $(HtmlEnc $ch['Before'])</div></td>" }
                   else { '<td>No change</td>' }
-        $fix = if ($it.Finding) { "<span class='gl-prio $($it.Finding.Priority)'>$(HtmlEnc $it.Finding.Priority)</span>$(HtmlEnc $it.Finding.Phase)<br><a href='#rem-$($it.Finding.Ref)'>Steps to fix ($($it.Finding.Ref))</a>" }
+        $fix = if ($it.Finding) { "<span class='gl-prio $($it.Finding.Priority)'>$(HtmlEnc $it.Finding.Priority)</span>$(HtmlEnc $it.Finding.Phase)<br>$(Get-DueHtml $it.Finding)<br><a href='#rem-$($it.Finding.Ref)'>Steps to fix ($($it.Finding.Ref))</a>" }
                elseif ($it.Kind -eq 'good') { 'Nothing to do; checked again next month.' }
                elseif ($it.Kind -eq 'na') { 'The evidence says why it was not measured.' }
                elseif ($it.Control -eq 'Microsoft Secure Score') { "Work the Secure Score actions in <a href='#remediation'>section 4</a>." }
@@ -4503,42 +4560,6 @@ $PlanGoals = @(
     @{ Key = 'mde'; Goal = 'Every computer is watched for attacks such as ransomware'; DoneWhen = 'Every active Windows and Mac computer reports to Defender for Endpoint.'; Extra = '' },
     @{ Key = 'score'; Goal = "Microsoft Secure Score reaches $TargetScorePercent%"; DoneWhen = "Secure Score is at or above $TargetScorePercent% of the points available, the target set for this report."; Extra = '' }
 )
-$apToday = $ReportDate.Date
-$apMilestones = @(
-    @{ Idx = 0; Label = 'Today';            Date = $ReportDate },
-    @{ Idx = 1; Label = 'This week';        Date = $ReportDate.AddDays(7) },
-    @{ Idx = 2; Label = 'Within 30 days';   Date = $ReportDate.AddDays(30) },
-    @{ Idx = 3; Label = 'Within 90 days';   Date = $ReportDate.AddDays(90) },
-    @{ Idx = 4; Label = 'Within 12 months'; Date = $ReportDate.AddDays(365) }
-)
-$apPrioDays = @{ Critical = 7; High = 30; Medium = 90; Low = 365 }
-function Get-ApBucket { param([datetime]$Due) $d = ($Due.Date - $apToday).TotalDays; if ($d -le 7) { return 1 } elseif ($d -le 30) { return 2 } elseif ($d -le 90) { return 3 } else { return 4 } }
-function Get-ApSnapDate { param($Snap)
-    $v = Get-JsonProp $Snap 'Date'; if ($v -is [datetime]) { return $v }
-    try { return [datetime]::ParseExact([string]$v, 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } catch { return $null }
-}
-function Format-ApDate { param($d) if ($null -eq $d) { return '' } return ([datetime]$d).ToString('MMM d, yyyy') }
-# Earlier runs, oldest first; the last history entry is this run.
-$apPast = @(@($history | Select-Object -First ([Math]::Max(0, @($history).Count - 1))) | Where-Object { $null -ne (Get-ApSnapDate $_) -and (Get-ApSnapDate $_) -lt $ReportDate })
-$apPastNames = @($apPast | ForEach-Object { , @(Get-JsonProp $_ 'FindingNames' | ForEach-Object { [string]$_ }) })
-# First report that listed each open finding (in an unbroken run of reports up to now) fixes its due date.
-$apFirstSeen = @{}; $apDueDate = @{}
-foreach ($f in $remediationSorted) {
-    $fn = [string]$f.Finding; if ($apFirstSeen.ContainsKey($fn)) { continue }
-    $first = $ReportDate
-    for ($j = $apPast.Count - 1; $j -ge 0; $j--) { if ($apPastNames[$j] -contains $fn) { $first = Get-ApSnapDate $apPast[$j] } else { break } }
-    $days = $apPrioDays[[string]$f.Priority]; if (-not $days) { $days = 90 }
-    $apFirstSeen[$fn] = $first; $apDueDate[$fn] = $first.Date.AddDays($days)
-}
-function Get-ApFindingBucket { param($f) return (Get-ApBucket $apDueDate[[string]$f.Finding]) }
-function Test-ApOverdue { param($f) return ($f -and $apDueDate.ContainsKey([string]$f.Finding) -and $apDueDate[[string]$f.Finding] -lt $apToday) }
-function Get-ApDueText { param($f, $Bucket)
-    if (-not $f) { if ($null -ne $Bucket) { $m = $apMilestones[[int]$Bucket]; return "$($m.Label) (by $(Format-ApDate $m.Date))" } return 'No date set: agree one at the next IT committee' }
-    $due = $apDueDate[[string]$f.Finding]; $first = $apFirstSeen[[string]$f.Finding]
-    $seen = if ($first.Date -lt $apToday) { "first reported $(Format-ApDate $first)" } else { 'first reported today' }
-    if ($due -lt $apToday) { return "Overdue by $([int]($apToday - $due).TotalDays) days (due $(Format-ApDate $due); $seen)" }
-    return "Due $(Format-ApDate $due) ($seen)"
-}
 # Findings to goals: a control's own finding goes to the control's area, then the Extra patterns, then Secure Score actions.
 $apCtlKey = @{}; foreach ($a in $glAreaList) { foreach ($c in @($a.Controls)) { $apCtlKey[[string]$c] = $a.Key } }
 function Get-ApGoalKey { param([string]$Name, [string]$Section)
@@ -4808,7 +4829,7 @@ $verdictChipsHtml</div>
 </div>
 <div class='eos-col'>
 <h3>Top priorities (next 30 days)</h3>
-$(if ($remediationSorted.Count) { "<ol class='prio'>" + ((@($remediationSorted | Select-Object -First 5) | ForEach-Object { "<li><span class='badge $($_.Priority)'>$(HtmlEnc $_.Priority)</span><div>$(Get-FindingLinkHtml $_ -Ticket)<br><span class='who'>$(if ($_.Playbook) { "$(HtmlEnc (([string]$_.Playbook.Owner -split ';')[0])) &middot; $(HtmlEnc $_.Playbook.Effort)" } else { 'IT provider / MSP' }) &middot; $(HtmlEnc $_.Phase)</span></div></li>" }) -join '') + '</ol>' } else { "<p class='empty'>Nothing is due. Every measured control is in place.</p>" })
+$(if ($remediationSorted.Count) { "<ol class='prio'>" + ((@($remediationSorted | Select-Object -First 5) | ForEach-Object { "<li><span class='badge $($_.Priority)'>$(HtmlEnc $_.Priority)</span><div>$(Get-FindingLinkHtml $_ -Ticket)<br><span class='who'>$(if ($_.Playbook) { "$(HtmlEnc (([string]$_.Playbook.Owner -split ';')[0])) &middot; $(HtmlEnc $_.Playbook.Effort)" } else { 'IT provider / MSP' }) &middot; $(HtmlEnc $_.Phase) &middot; $(Get-DueShort $_)</span></div></li>" }) -join '') + '</ol>' } else { "<p class='empty'>Nothing is due. Every measured control is in place.</p>" })
 </div>
 </div>
 <h3>Scorecard</h3>
@@ -4832,7 +4853,7 @@ $legendHtml
 <hr class='divider'>
 <h3>For the IT committee, auditors and examiners</h3>
 <details class='more' open><summary>The plan by phase</summary>
-$(New-HtmlTable $planRows -Columns 'Phase','Open items','Target date','Owners','Closed when' -EmptyText 'No findings.')
+$(New-HtmlTable $planRows -Columns 'Phase','Open items','Overdue','Target date','Owners','Closed when' -EmptyText 'No findings.')
 <p class='meta'>Goal: every item closed and verified by this report, then a monthly run to catch drift and indications of compromise, a quarterly committee review and an annual board summary. The script changes nothing in the tenant.</p>
 </details>
 <details class='more'><summary>How this report serves the annual GLBA board report and the IT examination</summary>
@@ -5017,6 +5038,7 @@ $shareSectionHtml
              'Current state: '+t['Current state'],
              'Requested change: '+t['Recommended action']];
       if(t.Phase) L.push('Phase: '+t.Phase);
+      if(t['Due date']) L.push('Due: '+t['Due date']+(t['Days overdue']?' (overdue by '+t['Days overdue']+' days)':'')+(t['First reported']?'; first reported '+t['First reported']:''));
       if(t.Owner) L.push('Suggested owner: '+t.Owner+(t.Effort?' (effort: '+t.Effort+')':''));
       if(t.Prerequisite) L.push('Prerequisite: '+t.Prerequisite);
       if(t.Steps) L.push('Steps:\n'+t.Steps);
@@ -5045,7 +5067,7 @@ $shareSectionHtml
     document.addEventListener('keydown',function(e){ if(e.key==='Escape') closeTicket(); });
     var all=document.getElementById('tkAll'); if(all) all.addEventListener('click',function(){ copyText(tk.map(ticketText).join('\n\n----------------------------------------\n\n'),all); });
     var csv=document.getElementById('tkCsv'); if(csv) csv.addEventListener('click',function(){
-      var cols=['Ref','Priority','Phase','Finding','Current state','Recommended action','Owner','Effort','Prerequisite','Steps','Done when','Standards','Why it matters','Secure Score points','Report section','Link'];
+      var cols=['Ref','Priority','Phase','Due date','Days overdue','First reported','Finding','Current state','Recommended action','Owner','Effort','Prerequisite','Steps','Done when','Standards','Why it matters','Secure Score points','Report section','Link'];
       var lines=[cols.concat(['Client','Report date']).map(csvCell).join(',')];
       tk.forEach(function(t){ lines.push(cols.map(function(c){ return csvCell(t[c]); }).concat([csvCell(meta.Client),csvCell(meta.Date)]).join(',')); });
       var blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}); var a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=meta.File;
